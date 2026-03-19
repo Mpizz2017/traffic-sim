@@ -13,6 +13,7 @@ public:
         std::unique_ptr<Vehicle> vehicle;
         int                      laneIndex;
         float                    exitHeading;
+        float                    entryPos = 0.0f;  // how far into next segment
     };
 
     struct StepResult {
@@ -71,27 +72,36 @@ public:
             lanes_[t]->addVehicle(std::move(v));
         }
 
-        static constexpr float EXIT_MARGIN = 8.0f;  // metres
         float exitHeading = headingAt(totalLength_);
 
         for (auto& lane : lanes_) {
             std::vector<int> ids;
-            for (const auto& v : lane->vehicles())
-                if (v->position() >= totalLength_ - EXIT_MARGIN)
+            for (const auto& v : lane->vehicles()) {
+                // Transfer when front bumper crosses the segment end
+                float frontBumper = v->position() + v->vehicleLength() / 2.0f;
+                if (frontBumper >= totalLength_)
                     ids.push_back(v->id());
+            }
             for (int vid : ids) {
                 auto v = lane->removeVehicle(vid);
-                if (v) result.exits.push_back({ std::move(v), lane->laneIndex(), exitHeading });
+                if (!v) continue;
+                // Carry over how far past the end the front bumper went
+                // so the vehicle enters the next segment at the right position
+                float frontBumper  = v->position() + v->vehicleLength() / 2.0f;
+                float overshoot    = frontBumper - totalLength_;
+                // New center position on next segment = overshoot + half vehicle length
+                float entryPos     = std::max(0.0f, overshoot - v->vehicleLength() / 2.0f);
+                result.exits.push_back({ std::move(v), lane->laneIndex(),
+                                         exitHeading, entryPos });
             }
         }
         return result;
     }
 
-    void enterVehicle(std::unique_ptr<Vehicle> v, int laneHint, float entrySpeed) {
+    void enterVehicle(std::unique_ptr<Vehicle> v, int laneHint,
+                      float entrySpeed, float entryPos = 0.0f) {
         int li = std::clamp(laneHint, 0, numLanes_ - 1);
-        // Enter past EXIT_MARGIN so vehicle doesn't immediately re-exit
-        float entryPos = std::min(10.0f, totalLength_ * 0.1f);
-        v->resetPosition(entryPos, entrySpeed);
+        v->resetPosition(std::max(0.0f, entryPos), entrySpeed);
         v->setLaneIndex(li);
         lanes_[li]->addVehicle(std::move(v));
     }

@@ -68,7 +68,8 @@ public:
             Road* next = findNextRoad(src, evt.exitHeading);
             if (next) {
                 float spd = evt.vehicle->speed();
-                next->enterVehicle(std::move(evt.vehicle), evt.laneIndex, spd);
+                next->enterVehicle(std::move(evt.vehicle), evt.laneIndex,
+                                   spd, evt.entryPos);
             }
         }
     }
