@@ -49,6 +49,22 @@
   .action-btn.danger  { border-color: var(--offramp); color: var(--offramp); }
   .action-btn.danger:hover { background: var(--offramp); color: #fff; }
 
+  #meta-panel {
+    display: none; position: absolute; top: 44px; left: 10px; width: 195px;
+    background: rgba(19,21,26,0.96); border: 1px solid var(--border);
+    border-radius: 5px; z-index: 10; font-size: 10px; padding: 10px;
+  }
+  #meta-panel .mp-title {
+    font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 8px;
+  }
+  #meta-panel label { display: block; color: var(--muted); margin-bottom: 6px; }
+  #meta-panel input {
+    width: 100%; margin-top: 3px; background: var(--bg);
+    border: 1px solid var(--border); border-radius: 3px;
+    padding: 4px 6px; color: var(--text); font-family: inherit; font-size: 10px;
+  }
+
   /* PANELS */
   #map-panel { position: relative; }
   #map { width: 100%; height: 100%; cursor: crosshair !important; }
@@ -139,6 +155,18 @@
   <!-- RIGHT: Sim preview -->
   <div id="sim-panel">
     <div class="panel-label">② Simulation preview</div>
+    <div id="meta-panel">
+      <div class="mp-title">Properties</div>
+      <label>Direction
+        <input id="mp-dir"   type="text" placeholder="e.g. Northbound, SB, EB" oninput="updateMeta()">
+      </label>
+      <label>Exit #
+        <input id="mp-exit"  type="text" placeholder="e.g. 40A, 42"            oninput="updateMeta()">
+      </label>
+      <label>Notes
+        <input id="mp-notes" type="text" placeholder="optional"                 oninput="updateMeta()">
+      </label>
+    </div>
     <canvas id="sim-canvas"></canvas>
     <div id="status">Click on the satellite map to start placing road nodes</div>
     <div id="seg-list">
@@ -181,6 +209,41 @@ L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/
 let mapLayers = [];
 let currentMapLine = null;
 let currentMapMarkers = [];
+
+// Sync canvas preview when map moves/zooms
+map.on('move zoom moveend zoomend', () => {
+  if (!state.refLat) return;
+  const center = map.getCenter();
+  const cm = latLngToMetres(center.lat, center.lng);
+  const b  = map.getBounds();
+  const mLng  = 111320 * Math.cos(state.refLat * Math.PI / 180);
+  const mSpanW = (b.getEast()  - b.getWest())  * mLng;
+  const mSpanH = (b.getNorth() - b.getSouth()) * 111320;
+  const canvas = document.getElementById('sim-canvas');
+  state.zoom = Math.min(canvas.width / mSpanW, canvas.height / mSpanH);
+  state.panX = canvas.width  / 2 - cm.x * state.zoom;
+  state.panY = canvas.height / 2 - cm.y * state.zoom;
+  drawPreview();
+});
+
+// Middle-mouse pan on satellite map
+document.getElementById('map').addEventListener('mousedown', e => {
+  if (e.button !== 1) return;
+  e.preventDefault();
+  const sx = e.clientX, sy = e.clientY;
+  const sc = map.getCenter();
+  const onMove = mv => {
+    const pt = map.project(sc, map.getZoom()).subtract([mv.clientX - sx, mv.clientY - sy]);
+    map.panTo(map.unproject(pt, map.getZoom()), { animate: false });
+  };
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+  };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+});
+document.getElementById('map').addEventListener('contextmenu', e => e.preventDefault());
 
 map.on('mousemove', e => {
   document.getElementById('coords').textContent =
@@ -291,12 +354,17 @@ map.on('click', e => {
   if (state.current && state.current.latLngs.length >= 1) {
     const nearby = findNearbyNode(e.latlng);
     if (nearby) {
-      // Snap to that node and finish
-      state.current.latLngs.push(nearby.latLng);
-      currentMapLine.setLatLngs(state.current.latLngs);
-      addMapMarker(nearby.latLng, false);
-      drawPreview();
-      // Flash the node to give feedback
+      const start = state.current.latLngs[0];
+      const isOwnStart = nearby.latLng[0] === start[0] && nearby.latLng[1] === start[1];
+
+      if (!isOwnStart) {
+        // Closing onto a DIFFERENT node — push it so the segment includes it
+        state.current.latLngs.push(nearby.latLng);
+        currentMapLine.setLatLngs(state.current.latLngs);
+        addMapMarker(nearby.latLng, false);
+        drawPreview();
+      }
+      // Flash feedback
       const flashMarker = L.circleMarker(nearby.latLng, {
         radius: 14, color: '#fff', weight: 3, fillColor: '#fff', fillOpacity: 0.4
       }).addTo(map);
@@ -347,7 +415,7 @@ map.on('click', e => {
 
     state.current = {
       id: state.nextId++, type: state.type, lanes: state.lanes,
-      latLngs: [startLL],
+      latLngs: [startLL], meta: {},
     };
     currentMapLine = L.polyline([startLL, startLL], {
       color: TYPE_COLOR[state.type], weight: 4, opacity: 0.85, dashArray: '6 4'
@@ -479,7 +547,7 @@ function drawPreview() {
 function drawSegment(seg, selected, active) {
   if (!state.refLat) return;
   const lls = seg.latLngs;
-  if (!lls || lls.length < 1) return;
+  if (!lls || lls.length < 2) return;
 
   const pts = lls.map(([lat,lng]) => {
     const m = latLngToMetres(lat, lng);
@@ -487,67 +555,54 @@ function drawSegment(seg, selected, active) {
   });
 
   const color = TYPE_COLOR[seg.type] || '#fff';
-  const roadW = seg.lanes * LANE_WIDTH_M * state.zoom;
+  const fills = {
+    highway: 'rgba(74,158,255,0.55)',
+    onramp:  'rgba(61,220,132,0.55)',
+    offramp: 'rgba(255,107,107,0.55)',
+    merge:   'rgba(255,200,87,0.55)',
+  };
+  const fillColor = fills[seg.type] || 'rgba(255,255,255,0.3)';
 
   ctx.save();
 
-  // Road body
-  if (pts.length >= 2) {
-    ctx.strokeStyle = selected ? '#ffffff' : color;
-    ctx.lineWidth   = Math.max(3, roadW);
-    ctx.lineCap     = 'round'; ctx.lineJoin = 'round';
-    ctx.globalAlpha = active ? 0.65 : 0.9;
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-    ctx.stroke();
+  // Filled polygon
+  ctx.globalAlpha = active ? 0.5 : (selected ? 1.0 : 0.85);
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.closePath();
+  ctx.fillStyle = fillColor;
+  ctx.fill();
 
-    // Lane dividers
-    ctx.globalAlpha = 0.35;
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth   = 1;
-    ctx.setLineDash([8 * state.zoom, 5 * state.zoom]);
-    // Draw lane lines along the path (simplified: just centre line for now)
-    for (let l = 1; l < seg.lanes; l++) {
-      const offset = (l / seg.lanes - 0.5) * roadW;
-      ctx.beginPath();
-      for (let i = 0; i < pts.length; i++) {
-        if (i + 1 < pts.length) {
-          const dx = pts[i+1].x - pts[i].x, dy = pts[i+1].y - pts[i].y;
-          const len = Math.sqrt(dx*dx+dy*dy) || 1;
-          const nx = -dy/len * offset, ny = dx/len * offset;
-          if (i === 0) ctx.moveTo(pts[i].x + nx, pts[i].y + ny);
-          else         ctx.lineTo(pts[i].x + nx, pts[i].y + ny);
-        }
-      }
-      ctx.stroke();
-    }
-    ctx.setLineDash([]);
-  }
+  // Outline
+  ctx.strokeStyle = selected ? '#ffffff' : color;
+  ctx.lineWidth   = selected ? 2 : 1.5;
+  ctx.lineJoin    = 'round';
+  ctx.globalAlpha = active ? 0.6 : 0.9;
+  ctx.stroke();
 
-  // Node dots
+  // Start/end dots only
   ctx.globalAlpha = 1;
-  for (let i = 0; i < pts.length; i++) {
-    const r = (i === 0 || i === pts.length-1) ? 6 : 4;
+  for (const p of [pts[0], pts[pts.length-1]]) {
     ctx.beginPath();
-    ctx.arc(pts[i].x, pts[i].y, Math.max(3, r), 0, Math.PI*2);
-    ctx.fillStyle   = i === 0 ? '#ffffff' : color;
-    ctx.strokeStyle = '#000';
-    ctx.lineWidth   = 1.5;
+    ctx.arc(p.x, p.y, 5, 0, Math.PI*2);
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(0,0,0,0.7)'; ctx.lineWidth = 1.5;
     ctx.fill(); ctx.stroke();
   }
 
-  // Label
-  if (pts.length >= 2) {
-    const mid = pts[Math.floor(pts.length/2)];
-    ctx.font         = `bold ${Math.max(9, Math.min(13, 11 * state.zoom * 20))}px 'JetBrains Mono', monospace`;
-    ctx.fillStyle    = '#fff';
-    ctx.textAlign    = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.shadowColor  = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 4;
-    ctx.fillText(`${seg.type.toUpperCase()} ${seg.lanes}L`, mid.x, mid.y - Math.max(10, roadW/2 + 8));
-    ctx.shadowBlur = 0;
-  }
+  // Label at centroid
+  const cx = pts.reduce((s,p)=>s+p.x,0)/pts.length;
+  const cy = pts.reduce((s,p)=>s+p.y,0)/pts.length;
+  const fs = Math.max(9, Math.min(13, 11 * state.zoom * 20));
+  ctx.font = `bold ${fs}px 'JetBrains Mono', monospace`;
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(0,0,0,0.95)'; ctx.shadowBlur = 5; ctx.globalAlpha = 1;
+  const meta = seg.meta || {};
+  const label = [seg.type.toUpperCase(), seg.lanes+'L',
+                 meta.direction, meta.exit ? 'Exit '+meta.exit : '']
+                .filter(Boolean).join(' · ');
+  ctx.fillText(label, cx, cy);
+  ctx.shadowBlur = 0;
   ctx.restore();
 }
 
@@ -594,10 +649,13 @@ function finishSegment() {
   if (!state.current || state.current.latLngs.length < 2) {
     cancelCurrent(); drawPreview(); return;
   }
-  // Commit map line as solid
+  // Close the map polyline visually — append first node at end so the
+  // closing edge is visible on the satellite side
   if (currentMapLine) {
+    const lls = state.current.latLngs;
+    const closedLls = [...lls, lls[0]]; // append start to draw closing edge
     currentMapLine.setStyle({ dashArray: null, weight: 5, opacity: 1 });
-    currentMapLine.setLatLngs(state.current.latLngs);
+    currentMapLine.setLatLngs(closedLls);
   }
   // Store layers together keyed by segment id
   mapLayers.push({ id: state.current.id, line: currentMapLine, markers: [...currentMapMarkers] });
@@ -627,6 +685,17 @@ function selectSeg(id) {
   state.selected = state.selected === id ? null : id;
   document.querySelectorAll('.seg-item').forEach(el =>
     el.classList.toggle('selected', +el.dataset.id === state.selected));
+  const panel = document.getElementById('meta-panel');
+  if (state.selected !== null) {
+    const seg = state.segments.find(s => s.id === state.selected);
+    const m = seg?.meta || {};
+    document.getElementById('mp-dir').value   = m.direction || '';
+    document.getElementById('mp-exit').value  = m.exit      || '';
+    document.getElementById('mp-notes').value = m.notes     || '';
+    panel.style.display = 'block';
+  } else {
+    panel.style.display = 'none';
+  }
   drawPreview();
 }
 
@@ -640,8 +709,26 @@ function deleteSeg(id) {
     mapLayers.splice(layerIdx, 1);
   }
   state.segments = state.segments.filter(s => s.id !== id);
-  if (state.selected === id) state.selected = null;
+  if (state.selected === id) {
+    state.selected = null;
+    document.getElementById('meta-panel').style.display = 'none';
+  }
   updateSegList(); drawPreview();
+}
+
+function updateMeta() {
+  if (state.selected === null) return;
+  const seg = state.segments.find(s => s.id === state.selected);
+  if (!seg) return;
+  seg.meta = {};
+  const d = document.getElementById('mp-dir').value.trim();
+  const e = document.getElementById('mp-exit').value.trim();
+  const n = document.getElementById('mp-notes').value.trim();
+  if (d) seg.meta.direction = d;
+  if (e) seg.meta.exit      = e;
+  if (n) seg.meta.notes     = n;
+  updateSegList();
+  drawPreview();
 }
 
 function updateSegList() {
@@ -655,7 +742,11 @@ function updateSegList() {
       <div class="seg-dot" style="background:${TYPE_COLOR[seg.type]}"></div>
       <div class="seg-info">
         <div class="seg-name">#${seg.id} ${seg.type}</div>
-        <div class="seg-meta">${seg.lanes}L · ${seg.latLngs.length} nodes</div>
+        <div class="seg-meta">${seg.lanes}L · ${seg.latLngs.length} nodes${
+          (seg.meta?.direction || seg.meta?.exit)
+            ? ' · ' + [seg.meta?.direction, seg.meta?.exit ? 'Exit '+seg.meta.exit : ''].filter(Boolean).join(' ')
+            : ''
+        }</div>
       </div>
       <button class="seg-del" onclick="event.stopPropagation();deleteSeg(${seg.id})">×</button>`;
     el.addEventListener('click', () => selectSeg(seg.id));
