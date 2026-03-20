@@ -20,19 +20,25 @@ public:
         std::vector<ExitEvent> exits;
     };
 
-    bool isRamp = false;
+    bool isRamp  = false;
+    bool oneway  = true;   // almost all ramps are oneway
+
+    enum class RampType { NONE, ONRAMP, OFFRAMP };
+    RampType rampType = RampType::NONE;
 
     Road() = default;
 
     void init(std::vector<sf::Vector2f> points, int numLanes,
               long long startNodeId = 0, long long endNodeId = 0,
-              bool ramp = false)
+              bool ramp = false,
+              std::vector<long long> allRefs = {})
     {
         points_      = std::move(points);
         numLanes_    = numLanes;
         startNodeId_ = startNodeId;
         endNodeId_   = endNodeId;
         isRamp       = ramp;
+        allNodeRefs_ = std::move(allRefs);
         totalLength_ = computeLength();
 
         lanes_.clear();
@@ -156,11 +162,14 @@ public:
     const std::vector<std::unique_ptr<Lane>>& lanes() const { return lanes_; }
     const std::vector<sf::Vector2f>&          points() const { return points_; }
 
+    const std::vector<long long>& allNodeRefs() const { return allNodeRefs_; }
+
     std::string name;
 
 private:
     std::vector<sf::Vector2f>          points_;
     std::vector<std::unique_ptr<Lane>> lanes_;
+    std::vector<long long>             allNodeRefs_;  // all OSM node IDs along this way
     int       numLanes_    = 1;
     float     totalLength_ = 0.f;
     long long startNodeId_ = 0;

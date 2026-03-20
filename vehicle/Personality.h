@@ -33,6 +33,9 @@ struct Personality {
 
     float passSpeedDelta;       // m/s — minimum speed loss vs desired before considering
                                 // a left-lane pass. High = very tolerant, low = impatient
+
+    float exitEagerness;        // 0.0 = merges to exit lane at last moment
+                                // 1.0 = moves right very early when approaching exit
                                 // Typical: aggressive=0.7, cautious=0.1
 
     // --- Preset factory methods ---
@@ -49,7 +52,8 @@ struct Personality {
             /* aggression           */ 0.5f,
             /* leftLaneBias         */ 0.3f,
             /* lookaheadTime        */ 6.0f,
-            /* passSpeedDelta       */ 2.2f
+            /* passSpeedDelta       */ 2.2f,
+            /* exitEagerness        */ 0.5f
         };
     }
 
@@ -64,7 +68,8 @@ struct Personality {
             /* aggression           */ 0.9f,
             /* leftLaneBias         */ 0.75f,
             /* lookaheadTime        */ 3.0f,   // reactive, short horizon
-            /* passSpeedDelta       */ 1.0f    // impatient — passes at slightest slowdown
+            /* passSpeedDelta       */ 1.0f,   // impatient — passes at slightest slowdown
+            /* exitEagerness        */ 0.3f    // cuts across at last minute
         };
     }
 
@@ -79,7 +84,8 @@ struct Personality {
             /* aggression           */ 0.1f,
             /* leftLaneBias         */ 0.05f,
             /* lookaheadTime        */ 10.0f,  // plans well ahead
-            /* passSpeedDelta       */ 4.0f    // very tolerant, rarely passes
+            /* passSpeedDelta       */ 4.0f,   // very tolerant, rarely passes
+            /* exitEagerness        */ 0.8f    // moves right early, plans ahead
         };
     }
 
@@ -109,7 +115,8 @@ struct Personality {
             /* aggression           */ agg,
             /* leftLaneBias         */ bias,
             /* lookaheadTime        */ std::clamp(lookahead, 2.0f, 12.0f),
-            /* passSpeedDelta       */ std::clamp(passDelta, 0.5f, 5.0f)
+            /* passSpeedDelta       */ std::clamp(passDelta, 0.5f, 5.0f),
+            /* exitEagerness        */ std::clamp(gauss(0.5f, 0.2f), 0.0f, 1.0f)
         };
     }
 };

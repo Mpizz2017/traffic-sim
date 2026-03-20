@@ -317,6 +317,16 @@ Vehicle::LaneChangeDecision Vehicle::evaluateMOBIL(
     int dir = 0;
     if (gainLeft  > gainRight && gainLeft  > THRESHOLD) dir = -1;
     if (gainRight > gainLeft  && gainRight > THRESHOLD) dir =  1;
+
+    // Exit prep override: if vehicle has an exit assigned and is within
+    // prep distance, force a right-lane bias regardless of MOBIL gains
+    if (hasExit() && laneIndex_ > 0) {
+        // We don't know distance to exit here, but we can use laneIndex:
+        // if not in rightmost lane, add a strong right bias
+        // The actual distance check happens in RoadNetwork routing
+        float exitBias = personality_.exitEagerness * 1.5f;
+        if (gainRight + exitBias > THRESHOLD) dir = 1;
+    }
     const_cast<Vehicle*>(this)->decision_.lcDirection = dir;
     return {dir};
 }

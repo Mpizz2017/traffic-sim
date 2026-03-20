@@ -50,13 +50,14 @@ bool OSMParser::parse(const std::string& filepath,
 
     int roadsAdded = 0, rampsAdded = 0;
     for (auto way : root.children("way")) {
-        std::string highway, name, lanesStr;
+        std::string highway, name, lanesStr, onewayStr;
         for (auto tag : way.children("tag")) {
             std::string k = tag.attribute("k").as_string();
             std::string v = tag.attribute("v").as_string();
-            if (k == "highway") highway  = v;
-            if (k == "name")    name     = v;
-            if (k == "lanes")   lanesStr = v;
+            if (k == "highway") highway   = v;
+            if (k == "name")    name      = v;
+            if (k == "lanes")   lanesStr  = v;
+            if (k == "oneway")  onewayStr = v;
         }
 
         bool isMainRoad =
@@ -94,8 +95,11 @@ bool OSMParser::parse(const std::string& filepath,
         }
         numLanes = std::clamp(numLanes, 1, 6);
 
+        bool oneway = (onewayStr == "yes" || onewayStr == "1" || onewayStr == "true");
+
         network.addRoad(std::move(points), numLanes, name,
-                        refs.front(), refs.back(), isRamp);
+                        refs.front(), refs.back(), isRamp, oneway,
+                        refs);  // pass all node IDs for classification
 
         if (isRamp) ++rampsAdded;
         else        ++roadsAdded;

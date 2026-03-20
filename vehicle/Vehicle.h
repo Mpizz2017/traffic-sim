@@ -70,7 +70,17 @@ public:
         laneChangeCooldown_ = 3.f;
     }
 
-    // Smooth the lateral offset toward 0 each tick (called by Road after transfer)
+    // --- Exit routing ---
+    void  assignExit(long long exitRoadEndNode) { exitNodeId_ = exitRoadEndNode; }
+    void  clearExit()                           { exitNodeId_ = 0; }
+    bool  hasExit()          const { return exitNodeId_ != 0; }
+    long long exitNodeId()   const { return exitNodeId_; }
+
+    // Distance at which vehicle starts moving right for exit (metres)
+    float exitPrepDistance() const {
+        // Eagerness 1.0 = start 500m early, 0.0 = start 50m early
+        return 50.0f + personality_.exitEagerness * 450.0f;
+    }
     void tickLateral(float dt);
 
     // Trigger a visual lane-change animation (+/- laneWidth meters)
@@ -99,8 +109,9 @@ protected:
     float lateralOffset_      = 0.f;   // meters, animated during lane change
     float laneChangeCooldown_ = 0.f;   // seconds remaining before next change
 
-    Personality personality_;
+    Personality   personality_;
     DecisionState decision_;
+    long long     exitNodeId_ = 0;
 
     // Reaction lag buffer: we store the leader state from `reactionDelay`
     // seconds ago and drive off that, not the instantaneous state.

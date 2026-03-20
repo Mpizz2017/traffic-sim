@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Traffic Sim — Road Editor</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Syne:wght@800&display=swap');
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0a0b0e; --surface: #13151a; --border: #1f2330;
+    --text: #e2e4ed; --muted: #555b72;
+    --highway: #4a9eff; --onramp: #3ddc84; --offramp: #ff6b6b; --neutral: #ffc857; --accent: #7b61ff;
+  }
+  html, body { height: 100%; font-family: 'JetBrains Mono', monospace; background: var(--bg); color: var(--text); overflow: hidden; }
+  #app { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 48px 1fr; height: 100vh; }
+
+  /* TOPBAR */
+  #topbar {
+    grid-column: 1 / -1; display: flex; align-items: center; gap: 12px;
+    padding: 0 16px; background: var(--surface); border-bottom: 1px solid var(--border); z-index: 1000;
+  }
+  #topbar h1 { font-family: 'Syne', sans-serif; font-size: 13px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; flex-shrink: 0; }
+  #topbar h1 span { color: var(--accent); }
+  .divider { width: 1px; height: 24px; background: var(--border); flex-shrink: 0; }
+  .tool-btn {
+    font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600;
+    padding: 5px 11px; border-radius: 4px; border: 1px solid var(--border);
+    background: transparent; color: var(--muted); cursor: pointer; transition: all 0.15s;
+    text-transform: uppercase; letter-spacing: 0.06em;
+  }
+  .tool-btn:hover { color: var(--text); border-color: var(--muted); }
+  .tool-btn.hw.active  { background: var(--highway); border-color: var(--highway); color:#fff; }
+  .tool-btn.on.active  { background: var(--onramp);  border-color: var(--onramp);  color:#fff; }
+  .tool-btn.off.active { background: var(--offramp); border-color: var(--offramp); color:#fff; }
+  .tool-btn.mg.active  { background: var(--neutral);  border-color: var(--neutral);  color:#000; }
+  .lane-ctrl { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+  .lane-ctrl button { width: 22px; height: 22px; border-radius: 3px; border: 1px solid var(--border); background: transparent; color: var(--text); cursor: pointer; font-size: 14px; }
+  #lane-display { font-size: 13px; font-weight: 700; color: var(--text); min-width: 14px; text-align: center; }
+  .spacer { flex: 1; }
+  .action-btn {
+    font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600;
+    padding: 5px 12px; border-radius: 4px; border: 1px solid var(--border);
+    background: transparent; color: var(--text); cursor: pointer; transition: all 0.15s; text-transform: uppercase;
+  }
+  .action-btn:hover { border-color: var(--text); }
+  .action-btn.primary { background: var(--accent); border-color: var(--accent); }
+  .action-btn.danger  { border-color: var(--offramp); color: var(--offramp); }
+  .action-btn.danger:hover { background: var(--offramp); color: #fff; }
+
+  /* PANELS */
+  #map-panel { position: relative; }
+  #map { width: 100%; height: 100%; cursor: crosshair !important; }
+  #sim-panel { position: relative; background: var(--bg); border-left: 1px solid var(--border); overflow: hidden; }
+  #sim-canvas { width: 100%; height: 100%; }
+
+  /* Labels */
+  .panel-label {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+    font-size: 10px; font-weight: 700; letter-spacing: 0.15em; text-transform: uppercase;
+    color: var(--muted); background: rgba(10,11,14,0.85); padding: 4px 10px; border-radius: 3px;
+    pointer-events: none; z-index: 999;
+  }
+  #status {
+    position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+    font-size: 10px; color: var(--muted); background: rgba(10,11,14,0.85);
+    padding: 5px 12px; border-radius: 3px; pointer-events: none; z-index: 999; white-space: nowrap;
+  }
+  #coords {
+    position: absolute; bottom: 10px; left: 10px; font-size: 10px; color: var(--muted);
+    background: rgba(10,11,14,0.85); padding: 4px 8px; border-radius: 3px; pointer-events: none; z-index: 999;
+  }
+
+  /* Segment list */
+  #seg-list {
+    position: absolute; top: 44px; right: 10px; width: 170px; max-height: calc(100% - 80px);
+    overflow-y: auto; background: rgba(19,21,26,0.92); border: 1px solid var(--border);
+    border-radius: 6px; z-index: 10; font-size: 10px;
+  }
+  #seg-list-title { padding: 7px 10px; border-bottom: 1px solid var(--border); font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+  .seg-item { padding: 6px 10px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 7px; cursor: pointer; }
+  .seg-item:hover { background: rgba(255,255,255,0.03); }
+  .seg-item.selected { background: rgba(123,97,255,0.15); }
+  .seg-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .seg-info { flex: 1; }
+  .seg-name { font-weight: 600; }
+  .seg-meta { color: var(--muted); }
+  .seg-del { background: none; border: none; cursor: pointer; color: var(--muted); font-size: 14px; padding: 0 2px; }
+  .seg-del:hover { color: var(--offramp); }
+
+  /* Instructions */
+  #instructions {
+    position: absolute; bottom: 10px; right: 10px; font-size: 10px; color: var(--muted);
+    background: rgba(10,11,14,0.85); padding: 8px 10px; border-radius: 3px; line-height: 1.9;
+    pointer-events: none; z-index: 10;
+  }
+  #instructions b { color: var(--text); }
+
+  .leaflet-container { cursor: crosshair !important; }
+  .leaflet-grab { cursor: crosshair !important; }
+  .leaflet-grabbing { cursor: crosshair !important; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <h1>Traffic<span>Sim</span> Editor</h1>
+    <div class="divider"></div>
+    <span style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em">Type</span>
+    <button class="tool-btn hw active" id="btn-highway" onclick="setType('highway')">Highway</button>
+    <button class="tool-btn on"        id="btn-onramp"  onclick="setType('onramp')">On-ramp</button>
+    <button class="tool-btn off"       id="btn-offramp" onclick="setType('offramp')">Off-ramp</button>
+    <button class="tool-btn mg"          id="btn-merge"   onclick="setType('merge')">Merge</button>
+    <div class="divider"></div>
+    <div class="lane-ctrl">
+      <span>Lanes</span>
+      <button onclick="changeLanes(-1)">−</button>
+      <span id="lane-display">2</span>
+      <button onclick="changeLanes(+1)">+</button>
+    </div>
+    <div class="spacer"></div>
+    <button class="action-btn" onclick="undoLastNode()">Undo</button>
+    <button class="action-btn" onclick="finishSegment()">Finish ↵</button>
+    <button class="action-btn danger" onclick="clearAll()">Clear all</button>
+    <button class="action-btn" onclick="saveWork()">Save Work 💾</button>
+    <button class="action-btn" onclick="loadWork()">Load Work 📂</button>
+    <div class="divider"></div>
+    <button class="action-btn primary" onclick="exportJSON()">Export JSON ↓</button>
+  </div>
+
+  <!-- LEFT: Satellite map — draw here -->
+  <div id="map-panel">
+    <div class="panel-label">① Draw on satellite map</div>
+    <div id="map"></div>
+    <div id="coords">—</div>
+  </div>
+
+  <!-- RIGHT: Sim preview -->
+  <div id="sim-panel">
+    <div class="panel-label">② Simulation preview</div>
+    <canvas id="sim-canvas"></canvas>
+    <div id="status">Click on the satellite map to start placing road nodes</div>
+    <div id="seg-list">
+      <div id="seg-list-title">Segments <span id="seg-count">0</span></div>
+    </div>
+    <div id="instructions">
+      <b>Click</b> map to add nodes<br>
+      <b>Enter</b> or dbl-click to finish<br>
+      <b>Esc</b> to cancel segment<br>
+      <b>Scroll</b> to zoom preview<br>
+      <b>Mid-drag</b> to pan preview
+    </div>
+  </div>
+</div>
+
+<script>
+const TYPE_COLOR = { highway:'#4a9eff', onramp:'#3ddc84', offramp:'#ff6b6b', merge:'#ffc857' };
+const LANE_WIDTH_M = 3.7; // metres per lane
+
+const state = {
+  type: 'highway', lanes: 2,
+  segments: [], current: null, selected: null, nextId: 1,
+  // reference for projection
+  refLat: null, refLng: null,
+  // preview pan/zoom
+  panX: 0, panY: 0, zoom: 0.05,
+  isPanning: false, panStart: null,
+};
+
+// ── MAP ────────────────────────────────────────────────────────
+const map = L.map('map', { zoomControl: true, doubleClickZoom: false })
+             .setView([41.14, -73.38], 13);
+
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+  attribution: 'Esri World Imagery', maxZoom: 19
+}).addTo(map);
+
+// Active polyline and markers on the map
+// mapLayers[i] = { line, markers[] } for segment state.segments[i]
+let mapLayers = [];
+let currentMapLine = null;
+let currentMapMarkers = [];
+
+map.on('mousemove', e => {
+  document.getElementById('coords').textContent =
+    `${e.latlng.lat.toFixed(6)}, ${e.latlng.lng.toFixed(6)}`;
+  // Preview line to cursor
+  if (state.current && state.current.latLngs.length > 0) {
+    const pts = [...state.current.latLngs, [e.latlng.lat, e.latlng.lng]];
+    if (currentMapLine) currentMapLine.setLatLngs(pts);
+  }
+});
+
+// Check if a click is near an existing node (within pixelRadius px on screen)
+function findNearbyNode(latlng, pixelRadius = 12, excludeLatLng = null) {
+  const clickPt = map.latLngToContainerPoint(latlng);
+
+  // Helper: is this latLng the excluded one?
+  function isExcluded(ll) {
+    if (!excludeLatLng) return false;
+    return ll[0] === excludeLatLng[0] && ll[1] === excludeLatLng[1];
+  }
+
+  for (const seg of state.segments) {
+    for (let i = 0; i < seg.latLngs.length; i++) {
+      if (isExcluded(seg.latLngs[i])) continue;
+      const nodePt = map.latLngToContainerPoint(L.latLng(seg.latLngs[i][0], seg.latLngs[i][1]));
+      const dx = nodePt.x - clickPt.x;
+      const dy = nodePt.y - clickPt.y;
+      if (Math.sqrt(dx*dx + dy*dy) <= pixelRadius) {
+        return { seg, nodeIdx: i, latLng: seg.latLngs[i] };
+      }
+    }
+  }
+  // Check current segment nodes — but skip first node (origin) to prevent
+  // accidentally closing back to where we started
+  if (state.current && state.current.latLngs.length > 1) {
+    for (let i = 1; i < state.current.latLngs.length; i++) {
+      if (isExcluded(state.current.latLngs[i])) continue;
+      const nodePt = map.latLngToContainerPoint(L.latLng(state.current.latLngs[i][0], state.current.latLngs[i][1]));
+      const dx = nodePt.x - clickPt.x;
+      const dy = nodePt.y - clickPt.y;
+      if (Math.sqrt(dx*dx + dy*dy) <= pixelRadius) {
+        return { seg: state.current, nodeIdx: i, latLng: state.current.latLngs[i] };
+      }
+    }
+  }
+  return null;
+}
+
+// Find closest point on any existing segment's line (within pixelRadius)
+function findNearbyEdge(latlng, pixelRadius = 10) {
+  const clickPt = map.latLngToContainerPoint(latlng);
+  let bestDist = pixelRadius;
+  let bestResult = null;
+
+  for (const seg of state.segments) {
+    for (let i = 0; i + 1 < seg.latLngs.length; i++) {
+      const a = map.latLngToContainerPoint(L.latLng(seg.latLngs[i][0],   seg.latLngs[i][1]));
+      const b = map.latLngToContainerPoint(L.latLng(seg.latLngs[i+1][0], seg.latLngs[i+1][1]));
+
+      // Project clickPt onto segment a→b
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const lenSq = dx*dx + dy*dy;
+      if (lenSq < 1) continue;
+      let t = ((clickPt.x - a.x) * dx + (clickPt.y - a.y) * dy) / lenSq;
+      t = Math.max(0.05, Math.min(0.95, t)); // avoid snapping to endpoints (use findNearbyNode for those)
+      const closest = { x: a.x + t * dx, y: a.y + t * dy };
+      const dist = Math.hypot(clickPt.x - closest.x, clickPt.y - closest.y);
+
+      if (dist < bestDist) {
+        bestDist = dist;
+        // Convert closest screen point back to latlng
+        const closestLL = map.containerPointToLatLng(L.point(closest.x, closest.y));
+        bestResult = {
+          seg, insertAfterIdx: i, t,
+          latLng: [closestLL.lat, closestLL.lng],
+        };
+      }
+    }
+  }
+  return bestResult;
+}
+
+// Insert a node into an existing segment at the edge split point
+function insertNodeIntoSegment(result) {
+  const { seg, insertAfterIdx, latLng } = result;
+  // Insert into segment data
+  seg.latLngs.splice(insertAfterIdx + 1, 0, latLng);
+
+  // Update the map polyline for this segment
+  const layer = mapLayers.find(l => l.id === seg.id);
+  if (layer) {
+    layer.line.setLatLngs(seg.latLngs);
+    // Add a new marker for the inserted node
+    const m = L.circleMarker(latLng, {
+      radius: 5, color: '#fff', weight: 2,
+      fillColor: TYPE_COLOR[seg.type] || '#888', fillOpacity: 1,
+    }).addTo(map);
+    layer.markers.splice(insertAfterIdx + 1, 0, m);
+  }
+  updateSegList();
+  drawPreview();
+  return latLng;
+}
+
+map.on('click', e => {
+  const ll = [e.latlng.lat, e.latlng.lng];
+
+  // Set reference on first click ever
+  if (!state.refLat) {
+    state.refLat = e.latlng.lat;
+    state.refLng = e.latlng.lng;
+    state.panX = canvas.width  / 2;
+    state.panY = canvas.height / 2;
+  }
+
+  // If currently drawing, check node first, then edge
+  if (state.current && state.current.latLngs.length >= 1) {
+    // Exclude the starting node so we can't accidentally close back to origin
+    const startNode = state.current.latLngs.length > 0 ? state.current.latLngs[0] : null;
+    const nearby = findNearbyNode(e.latlng, 12, startNode);
+    if (nearby) {
+      // Snap to that node and finish
+      state.current.latLngs.push(nearby.latLng);
+      currentMapLine.setLatLngs(state.current.latLngs);
+      addMapMarker(nearby.latLng, false);
+      drawPreview();
+      // Flash the node to give feedback
+      const flashMarker = L.circleMarker(nearby.latLng, {
+        radius: 14, color: '#fff', weight: 3, fillColor: '#fff', fillOpacity: 0.4
+      }).addTo(map);
+      setTimeout(() => map.removeLayer(flashMarker), 400);
+      finishSegment();
+      return;
+    }
+
+    // Check if clicked on an existing edge → insert node there and close to it
+    const edge = findNearbyEdge(e.latlng);
+    if (edge) {
+      const insertedLL = insertNodeIntoSegment(edge);
+      state.current.latLngs.push(insertedLL);
+      currentMapLine.setLatLngs(state.current.latLngs);
+      addMapMarker(insertedLL, false);
+      drawPreview();
+      const flashM = L.circleMarker(insertedLL, {
+        radius: 14, color: '#ffc857', weight: 3, fillColor: '#ffc857', fillOpacity: 0.35
+      }).addTo(map);
+      setTimeout(() => map.removeLayer(flashM), 500);
+      finishSegment();
+      return;
+    }
+  }
+
+  if (!state.current) {
+    // Check node first, then edge for starting a new segment
+    const nearby = findNearbyNode(e.latlng);
+    // Also check if starting from an edge split point
+    const edge = !nearby ? findNearbyEdge(e.latlng) : null;
+    if (edge) {
+      const insertedLL = insertNodeIntoSegment(edge);
+      state.current = {
+        id: state.nextId++, type: state.type, lanes: state.lanes,
+        latLngs: [insertedLL],
+      };
+      currentMapLine = L.polyline([insertedLL, insertedLL], {
+        color: TYPE_COLOR[state.type], weight: 4, opacity: 0.85, dashArray: '6 4'
+      }).addTo(map);
+      addMapMarker(insertedLL, true);
+      updateStatus('Started from edge split · click to continue');
+      drawPreview();
+      return;
+    }
+    // Existing node check follows below...
+    const nearby2 = findNearbyNode(e.latlng);
+    const startLL = (nearby || nearby2) ? (nearby || nearby2).latLng : ll;
+
+    state.current = {
+      id: state.nextId++, type: state.type, lanes: state.lanes,
+      latLngs: [startLL],
+    };
+    currentMapLine = L.polyline([startLL, startLL], {
+      color: TYPE_COLOR[state.type], weight: 4, opacity: 0.85, dashArray: '6 4'
+    }).addTo(map);
+    addMapMarker(startLL, true);
+    if (nearby || nearby2) updateStatus('Snapped to existing node · click to continue drawing');
+    else        updateStatus('Click to add nodes · click an existing node to close · Enter to finish');
+  } else {
+    state.current.latLngs.push(ll);
+    currentMapLine.setLatLngs(state.current.latLngs);
+    addMapMarker(ll, false);
+  }
+  drawPreview();
+});
+
+map.on('dblclick', e => {
+  // prevent double-fire with click
+  setTimeout(finishSegment, 10);
+});
+
+function addMapMarker(ll, isFirst) {
+  const m = L.circleMarker(ll, {
+    radius: isFirst ? 7 : 5,
+    color: '#fff', weight: 2,
+    fillColor: isFirst ? '#fff' : TYPE_COLOR[state.current?.type || state.type],
+    fillOpacity: 1,
+  }).addTo(map);
+  currentMapMarkers.push(m);
+}
+
+// ── PROJECTION ─────────────────────────────────────────────────
+function latLngToMetres(lat, lng) {
+  const mPerDegLat = 111320;
+  const mPerDegLng = 111320 * Math.cos(state.refLat * Math.PI / 180);
+  return {
+    x:  (lng - state.refLng) * mPerDegLng,
+    y: -(lat - state.refLat) * mPerDegLat,
+  };
+}
+
+function metresToLatLng(mx, my) {
+  const mPerDegLat = 111320;
+  const mPerDegLng = 111320 * Math.cos(state.refLat * Math.PI / 180);
+  return [ state.refLat - my / mPerDegLat, state.refLng + mx / mPerDegLng ];
+}
+
+// ── CANVAS ─────────────────────────────────────────────────────
+const canvas = document.getElementById('sim-canvas');
+const ctx    = canvas.getContext('2d');
+
+function resizeCanvas() {
+  const p = document.getElementById('sim-panel');
+  canvas.width  = p.clientWidth;
+  canvas.height = p.clientHeight;
+  drawPreview();
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+// Canvas pan/zoom
+// Middle mouse always pans. Right mouse always pans.
+// Left mouse pans only when not drawing (no active segment).
+canvas.addEventListener('mousedown', e => {
+  if (e.button === 1 || e.button === 2 ||
+      (e.button === 0 && !state.current)) {
+    e.preventDefault();
+    state.isPanning = true;
+    state.panStart  = { x: e.clientX - state.panX, y: e.clientY - state.panY };
+  }
+});
+canvas.addEventListener('mousemove', e => {
+  if (state.isPanning) {
+    state.panX = e.clientX - state.panStart.x;
+    state.panY = e.clientY - state.panStart.y;
+    drawPreview();
+  }
+});
+canvas.addEventListener('mouseup', e => {
+  if (e.button === 1 || e.button === 2 ||
+      (e.button === 0 && !state.current)) {
+    state.isPanning = false;
+  }
+});
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const f = e.deltaY < 0 ? 1.15 : 0.87;
+  const r = canvas.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  state.panX = mx - (mx - state.panX) * f;
+  state.panY = my - (my - state.panY) * f;
+  state.zoom *= f;
+  drawPreview();
+}, { passive: false });
+
+// ── DRAW PREVIEW ───────────────────────────────────────────────
+function worldToScreen(mx, my) {
+  return { x: mx * state.zoom + state.panX, y: my * state.zoom + state.panY };
+}
+
+function drawPreview() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Grid
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+  ctx.lineWidth = 1;
+  const gs = 100 * state.zoom;
+  const ox = state.panX % gs, oy = state.panY % gs;
+  for (let x = ox; x < canvas.width;  x += gs) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,canvas.height); ctx.stroke(); }
+  for (let y = oy; y < canvas.height; y += gs) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(canvas.width,y); ctx.stroke(); }
+
+  // Origin
+  const o = worldToScreen(0, 0);
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1; ctx.setLineDash([4,4]);
+  ctx.beginPath(); ctx.moveTo(o.x,0); ctx.lineTo(o.x,canvas.height); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0,o.y); ctx.lineTo(canvas.width,o.y); ctx.stroke();
+  ctx.setLineDash([]); ctx.restore();
+
+  // Finished segments
+  for (const seg of state.segments)
+    drawSegment(seg, seg.id === state.selected, false);
+
+  // Active
+  if (state.current && state.current.latLngs.length >= 1)
+    drawSegment(state.current, false, true);
+}
+
+function drawSegment(seg, selected, active) {
+  if (!state.refLat) return;
+  const lls = seg.latLngs;
+  if (!lls || lls.length < 1) return;
+
+  const pts = lls.map(([lat,lng]) => {
+    const m = latLngToMetres(lat, lng);
+    return worldToScreen(m.x, m.y);
+  });
+
+  const color = TYPE_COLOR[seg.type] || '#fff';
+  const roadW = seg.lanes * LANE_WIDTH_M * state.zoom;
+
+  ctx.save();
+
+  // Road body
+  if (pts.length >= 2) {
+    ctx.strokeStyle = selected ? '#ffffff' : color;
+    ctx.lineWidth   = Math.max(3, roadW);
+    ctx.lineCap     = 'round'; ctx.lineJoin = 'round';
+    ctx.globalAlpha = active ? 0.65 : 0.9;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+
+    // Lane dividers
+    ctx.globalAlpha = 0.35;
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth   = 1;
+    ctx.setLineDash([8 * state.zoom, 5 * state.zoom]);
+    // Draw lane lines along the path (simplified: just centre line for now)
+    for (let l = 1; l < seg.lanes; l++) {
+      const offset = (l / seg.lanes - 0.5) * roadW;
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        if (i + 1 < pts.length) {
+          const dx = pts[i+1].x - pts[i].x, dy = pts[i+1].y - pts[i].y;
+          const len = Math.sqrt(dx*dx+dy*dy) || 1;
+          const nx = -dy/len * offset, ny = dx/len * offset;
+          if (i === 0) ctx.moveTo(pts[i].x + nx, pts[i].y + ny);
+          else         ctx.lineTo(pts[i].x + nx, pts[i].y + ny);
+        }
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  // Node dots
+  ctx.globalAlpha = 1;
+  for (let i = 0; i < pts.length; i++) {
+    const r = (i === 0 || i === pts.length-1) ? 6 : 4;
+    ctx.beginPath();
+    ctx.arc(pts[i].x, pts[i].y, Math.max(3, r), 0, Math.PI*2);
+    ctx.fillStyle   = i === 0 ? '#ffffff' : color;
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth   = 1.5;
+    ctx.fill(); ctx.stroke();
+  }
+
+  // Label
+  if (pts.length >= 2) {
+    const mid = pts[Math.floor(pts.length/2)];
+    ctx.font         = `bold ${Math.max(9, Math.min(13, 11 * state.zoom * 20))}px 'JetBrains Mono', monospace`;
+    ctx.fillStyle    = '#fff';
+    ctx.textAlign    = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor  = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 4;
+    ctx.fillText(`${seg.type.toUpperCase()} ${seg.lanes}L`, mid.x, mid.y - Math.max(10, roadW/2 + 8));
+    ctx.shadowBlur = 0;
+  }
+  ctx.restore();
+}
+
+// ── ACTIONS ────────────────────────────────────────────────────
+function setType(t) {
+  state.type = t;
+  document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById(`btn-${t}`).classList.add('active');
+  if (state.current) {
+    state.current.type = t;
+    if (currentMapLine) currentMapLine.setStyle({ color: TYPE_COLOR[t] });
+  }
+  drawPreview();
+}
+
+function changeLanes(d) {
+  state.lanes = Math.max(1, Math.min(6, state.lanes + d));
+  document.getElementById('lane-display').textContent = state.lanes;
+  if (state.current) state.current.lanes = state.lanes;
+  drawPreview();
+}
+
+function undoLastNode() {
+  if (!state.current) return;
+  if (state.current.latLngs.length > 1) {
+    state.current.latLngs.pop();
+    if (currentMapLine) currentMapLine.setLatLngs(state.current.latLngs);
+    const m = currentMapMarkers.pop();
+    if (m) map.removeLayer(m);
+  } else {
+    cancelCurrent();
+  }
+  drawPreview();
+}
+
+function cancelCurrent() {
+  if (currentMapLine)    { map.removeLayer(currentMapLine); currentMapLine = null; }
+  currentMapMarkers.forEach(m => map.removeLayer(m));
+  currentMapMarkers = [];
+  state.current = null;
+}
+
+function finishSegment() {
+  if (!state.current || state.current.latLngs.length < 2) {
+    cancelCurrent(); drawPreview(); return;
+  }
+  // Commit map line as solid
+  if (currentMapLine) {
+    currentMapLine.setStyle({ dashArray: null, weight: 5, opacity: 1 });
+    currentMapLine.setLatLngs(state.current.latLngs);
+  }
+  // Store layers together keyed by segment id
+  mapLayers.push({ id: state.current.id, line: currentMapLine, markers: [...currentMapMarkers] });
+  currentMapLine = null;
+  currentMapMarkers = [];
+
+  state.segments.push({ ...state.current });
+  state.current = null;
+  updateSegList();
+  drawPreview();
+  updateStatus('Segment added · Click to start another');
+}
+
+function clearAll() {
+  if (!confirm('Clear all segments?')) return;
+  mapLayers.forEach(l => {
+    if (l.line)    map.removeLayer(l.line);
+    if (l.markers) l.markers.forEach(m => map.removeLayer(m));
+  });
+  mapLayers = [];
+  cancelCurrent();
+  state.segments = []; state.selected = null;
+  updateSegList(); drawPreview();
+}
+
+function selectSeg(id) {
+  state.selected = state.selected === id ? null : id;
+  document.querySelectorAll('.seg-item').forEach(el =>
+    el.classList.toggle('selected', +el.dataset.id === state.selected));
+  drawPreview();
+}
+
+function deleteSeg(id) {
+  // Remove map layers for this segment
+  const layerIdx = mapLayers.findIndex(l => l.id === id);
+  if (layerIdx >= 0) {
+    const layer = mapLayers[layerIdx];
+    if (layer.line)    map.removeLayer(layer.line);
+    if (layer.markers) layer.markers.forEach(m => map.removeLayer(m));
+    mapLayers.splice(layerIdx, 1);
+  }
+  state.segments = state.segments.filter(s => s.id !== id);
+  if (state.selected === id) state.selected = null;
+  updateSegList(); drawPreview();
+}
+
+function updateSegList() {
+  document.getElementById('seg-count').textContent = state.segments.length;
+  const list = document.getElementById('seg-list');
+  list.querySelectorAll('.seg-item').forEach(el => el.remove());
+  for (const seg of state.segments) {
+    const el = document.createElement('div');
+    el.className = 'seg-item'; el.dataset.id = seg.id;
+    el.innerHTML = `
+      <div class="seg-dot" style="background:${TYPE_COLOR[seg.type]}"></div>
+      <div class="seg-info">
+        <div class="seg-name">#${seg.id} ${seg.type}</div>
+        <div class="seg-meta">${seg.lanes}L · ${seg.latLngs.length} nodes</div>
+      </div>
+      <button class="seg-del" onclick="event.stopPropagation();deleteSeg(${seg.id})">×</button>`;
+    el.addEventListener('click', () => selectSeg(seg.id));
+    list.appendChild(el);
+  }
+}
+
+function updateStatus(msg) {
+  document.getElementById('status').textContent = msg;
+}
+
+function exportJSON() {
+  if (!state.segments.length) { alert('No segments to export.'); return; }
+  const out = {
+    meta: { refLat: state.refLat, refLng: state.refLng, createdAt: new Date().toISOString() },
+    segments: state.segments.map(seg => ({
+      id: seg.id, type: seg.type, lanes: seg.lanes,
+      points: seg.latLngs.map(([lat,lng]) => {
+        const { x, y } = latLngToMetres(lat, lng);
+        return { lat, lng, mx: +x.toFixed(2), my: +y.toFixed(2) };
+      }),
+    })),
+  };
+  // Auto-detect connections (within 10m)
+  for (const seg of out.segments) {
+    const ep = seg.points[seg.points.length-1];
+    seg.connects_to = [];
+    for (const other of out.segments) {
+      if (other.id === seg.id) continue;
+      const sp = other.points[0];
+      const d  = Math.hypot(ep.mx-sp.mx, ep.my-sp.my);
+      if (d < 10) seg.connects_to.push(other.id);
+    }
+  }
+  const blob = new Blob([JSON.stringify(out, null, 2)], { type:'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = 'roads.json'; a.click();
+  updateStatus(`Exported ${out.segments.length} segments → roads.json`);
+}
+
+// ── SAVE / LOAD ────────────────────────────────────────────────
+function saveWork() {
+  const data = {
+    version: 1,
+    refLat: state.refLat,
+    refLng: state.refLng,
+    segments: state.segments,
+    nextId: state.nextId,
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'editor_save.json';
+  a.click();
+  updateStatus('Work saved → editor_save.json');
+}
+
+function loadWork() {
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = '.json';
+  input.onchange = e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      try {
+        const data = JSON.parse(ev.target.result);
+        if (!data.segments) throw new Error('Invalid save file');
+
+        // Clear existing
+        mapPolylines.forEach(p => map.removeLayer(p)); mapPolylines = [];
+        mapMarkers.forEach(m => map.removeLayer(m));   mapMarkers   = [];
+        cancelCurrent();
+
+        // Restore state
+        state.refLat   = data.refLat;
+        state.refLng   = data.refLng;
+        state.segments = data.segments;
+        state.nextId   = data.nextId || (Math.max(0, ...data.segments.map(s => s.id)) + 1);
+
+        // Re-draw map polylines
+        mapLayers = [];
+        for (const seg of state.segments) {
+          const line = L.polyline(seg.latLngs, {
+            color: TYPE_COLOR[seg.type] || '#888',
+            weight: 5, opacity: 1
+          }).addTo(map);
+          const markers = [];
+          for (let i = 0; i < seg.latLngs.length; i++) {
+            const m = L.circleMarker(seg.latLngs[i], {
+              radius: i === 0 || i === seg.latLngs.length-1 ? 7 : 5,
+              color: '#fff', weight: 2,
+              fillColor: i === 0 ? '#fff' : TYPE_COLOR[seg.type] || '#888',
+              fillOpacity: 1,
+            }).addTo(map);
+            markers.push(m);
+          }
+          mapLayers.push({ id: seg.id, line, markers });
+        }
+
+        // Fit map to loaded segments
+        if (state.segments.length > 0) {
+          const allLL = state.segments.flatMap(s => s.latLngs);
+          map.fitBounds(allLL, { padding: [40, 40] });
+        }
+
+        // Centre preview
+        state.panX = canvas.width  / 2;
+        state.panY = canvas.height / 2;
+        state.zoom = 0.05;
+
+        updateSegList();
+        drawPreview();
+        updateStatus(`Loaded ${state.segments.length} segments from ${file.name}`);
+      } catch (err) {
+        alert('Failed to load: ' + err.message);
+      }
+    };
+    reader.readAsText(file);
+  };
+  input.click();
+}
+
+// Keyboard
+document.addEventListener('keydown'
+, e => {
+  if (e.key === 'Enter')  finishSegment();
+  if (e.key === 'Escape') { cancelCurrent(); drawPreview(); }
+  if ((e.key==='z'||e.key==='Z') && (e.ctrlKey||e.metaKey)) undoLastNode();
+});
+
+drawPreview();
+</script>
+</body>
+</html>

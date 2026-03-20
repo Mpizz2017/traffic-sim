@@ -88,7 +88,32 @@ void Renderer::drawRoad(const Road& road) {
         window_.draw(line);
     }
 
-    // Edge lines — ramps get yellow edges to distinguish from main road
+    // Debug label for ramps — show classification at midpoint
+    if (isRamp && fontLoaded_ && pts.size() >= 2) {
+        size_t mid = pts.size() / 2;
+        sf::Vector2f midPt = { pts[mid].x * METERS_TO_PX, pts[mid].y * METERS_TO_PX };
+
+        std::string label;
+        sf::Color   labelCol;
+        if (road.rampType == Road::RampType::ONRAMP) {
+            label    = "ON";
+            labelCol = sf::Color(80, 220, 80, 220);
+        } else if (road.rampType == Road::RampType::OFFRAMP) {
+            label    = "OFF";
+            labelCol = sf::Color(220, 80, 80, 220);
+        } else {
+            label    = "RAMP";
+            labelCol = sf::Color(220, 220, 80, 180);
+        }
+
+        sf::Text lbl(label, font_, 11);
+        lbl.setFillColor(labelCol);
+        lbl.setOutlineColor(sf::Color(0,0,0,180));
+        lbl.setOutlineThickness(1.f);
+        lbl.setOrigin(lbl.getLocalBounds().width / 2.f, 6.f);
+        lbl.setPosition(midPt);
+        window_.draw(lbl);
+    }
     sf::Color edgeCol = isRamp ? sf::Color(200, 180, 60, 180)
                                : sf::Color(230, 230, 230, 140);
     for (int side : {-1, 1}) {
@@ -371,6 +396,14 @@ void Renderer::drawVehicleInfo(const Vehicle& v) {
     row("Reaction",     fmt1(p.reactionDelay) + " s");
     row("Lookahead",    fmt1(p.lookaheadTime) + " s");
     row("Pass delta",   fmt1(p.passSpeedDelta * 3.6f) + " km/h");
+    row("Exit eagerness", fmt1(p.exitEagerness * 100.f) + "%");
+
+    // Show exit assignment
+    std::string exitStr = v.hasExit() ? "Yes (node " + std::to_string(v.exitNodeId()) + ")" : "No exit";
+    sf::Text exitTxt("Exit: " + exitStr, font_, 12);
+    exitTxt.setFillColor(v.hasExit() ? sf::Color(255, 200, 80) : sf::Color(140, 140, 140));
+    exitTxt.setPosition(px + 8.f, rowY); rowY += 18.f;
+    window_.draw(exitTxt);
 
     // Divider
     sf::RectangleShape div3({ pw - 16.f, 1.f });

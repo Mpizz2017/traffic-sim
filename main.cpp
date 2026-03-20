@@ -7,6 +7,7 @@
 #include "render/Camera.h"
 #include "core/SimConfig.h"
 #include "core/TrafficManager.h"
+#include "core/CustomMapLoader.h"
 
 #include <SFML/Graphics.hpp>
 #include <memory>
@@ -19,20 +20,27 @@
 // ------------------------------------------------------------
 static void spawnOSMVehicles(RoadNetwork& network, const DensityConfig& density) {
     int seed = 0, spawned = 0, skipped = 0;
+
     for (auto& road : network.roads()) {
-        float len    = road->totalLength();  // metres
+        float len    = road->totalLength();
         bool  isRamp = road->isRamp;
 
         if (len < MIN_ROAD_LENGTH) { ++skipped; continue; }
 
-        // Ramps get fewer vehicles and start slower
+        // Skip off-ramps — they fill naturally as vehicles exit
+        if (road->rampType == Road::RampType::OFFRAMP) continue;
+
+        // On-ramps get fewer vehicles and slower speed
         int   perLane = isRamp
-            ? std::min(3, static_cast<int>(len / MIN_SPAWN_GAP) - 1)
+            ? std::min(2, static_cast<int>(len / MIN_SPAWN_GAP) - 1)
             : std::min(density.vehiclesPerLane,
                        static_cast<int>(len / MIN_SPAWN_GAP) - 1);
         float spd = isRamp ? density.spawnSpeed * 0.6f : density.spawnSpeed;
 
-        for (int li = 0; li < road->numLanes(); ++li) {
+        // On-ramps only use rightmost lane
+        int laneStart = isRamp ? road->numLanes() - 1 : 0;
+
+        for (int li = laneStart; li < road->numLanes(); ++li) {
             if (perLane <= 0) continue;
             float spacing = len / (perLane + 1);
             float laneOff = li * (spacing / road->numLanes());
@@ -41,15 +49,16 @@ static void spawnOSMVehicles(RoadNetwork& network, const DensityConfig& density)
                 float pos = spacing * (i + 1) + laneOff;
                 pos = std::min(pos, len - 10.f);
 
-                bool truck = !isRamp && (TRUCK_SPAWN_RATE > 0.f)
-                          && (seed % static_cast<int>(1.f / TRUCK_SPAWN_RATE) == 0);
-                if (truck)
-                    road->lane(li).addVehicle(
-                        std::make_unique<Truck>(pos, spd * 0.85f));
-                else
-                    road->lane(li).addVehicle(
-                        std::make_unique<Car>(pos, spd + (seed % 5) - 2.f,
-                                             Personality::random(seed)));
+                auto p   = Personality::random(seed);
+                auto car = std::make_unique<Car>(pos, spd + (seed % 5) - 2.f, p);
+
+                // Assign random exit to highway vehicles
+                if (!isRamp) {
+                    long long exitNode = network.assignRandomExit(0.15f);
+                    if (exitNode) car->assignExit(exitNode);
+                }
+
+                road->lane(li).addVehicle(std::move(car));
                 ++seed; ++spawned;
             }
         }
@@ -170,20 +179,37 @@ static void runMerritt(sf::RenderWindow& window, const std::string& osmFile, con
     runLoop(window, network, center);
 }
 
+static void runCustom(sf::RenderWindow& window,
+                      const std::string& jsonFile,
+                      const DensityConfig& density) {
+    std::cout << "[Main] Mode: Custom map — " << jsonFile << "\n";
+
+    RoadNetwork network;
+    if (!CustomMapLoader::load(jsonFile, network) || network.empty()) {
+        std::cerr << "[Main] Failed to load custom map.\n";
+        return;
+    }
+
+    std::cout << "[Main] Loaded " << network.roadCount() << " segments\n";
+    spawnOSMVehicles(network, density);  // reuse same spawner
+
+    const auto& pts = network.roads().front()->points();
+    sf::Vector2f centerM = pts.empty() ? sf::Vector2f{0,0} : pts[pts.size()/2];
+    sf::Vector2f center  = { centerM.x * PIXELS_PER_METRE, centerM.y * PIXELS_PER_METRE };
+    runLoop(window, network, center);
+}
+
 // ------------------------------------------------------------
-// main
 // ------------------------------------------------------------
 static void printUsage(const char* prog) {
     std::cout << "Usage:\n"
               << "  " << prog << " straight [density]                  — 50-mile straight highway\n"
               << "  " << prog << " merritt  [density]                  — Merritt (needs data/map.osm)\n"
               << "  " << prog << " merritt  path/to/file.osm [density] — Merritt with custom OSM\n"
+              << "  " << prog << " custom   [density]                  — Custom map (data/roads.json)\n"
+              << "  " << prog << " custom   path/to/roads.json [density]\n"
               << "  " << prog << "                                      — auto-detect\n"
-              << "\nDensity presets: light  moderate  rush  gridlock  (default: moderate)\n"
-              << "\nExamples:\n"
-              << "  " << prog << " merritt rush\n"
-              << "  " << prog << " straight gridlock\n"
-              << "  " << prog << " merritt data/map.osm light\n";
+              << "\nDensity presets: light  moderate  rush  gridlock  (default: moderate)\n";
 }
 
 int main(int argc, char* argv[]) {
@@ -194,17 +220,17 @@ int main(int argc, char* argv[]) {
     window.setFramerateLimit(60);
 
     std::string mode;
-    std::string osmFile  = "data/map.osm";
+    std::string osmFile    = "data/map.osm";
+    std::string customFile = "data/roads.json";
     std::string densityArg = "moderate";
 
-    if (argc >= 2) mode        = argv[1];
+    if (argc >= 2) mode = argv[1];
     if (argc >= 3) {
-        // argv[2] could be a density preset or an osm file path
         std::string a2 = argv[2];
         if (a2 == "light" || a2 == "moderate" || a2 == "rush" || a2 == "gridlock")
             densityArg = a2;
-        else
-            osmFile = a2;
+        else if (mode == "custom") customFile = a2;
+        else                       osmFile    = a2;
     }
     if (argc >= 4) densityArg = argv[3];
 
@@ -212,7 +238,9 @@ int main(int argc, char* argv[]) {
 
     // Auto-detect if no args
     if (mode.empty()) {
-        mode = std::filesystem::exists(osmFile) ? "merritt" : "straight";
+        if      (std::filesystem::exists(customFile)) mode = "custom";
+        else if (std::filesystem::exists(osmFile))    mode = "merritt";
+        else                                          mode = "straight";
         std::cout << "[Main] Auto-detected mode: " << mode << "\n";
         printUsage(argv[0]);
     }
@@ -224,6 +252,8 @@ int main(int argc, char* argv[]) {
         runStraight(window, density);
     } else if (mode == "merritt") {
         runMerritt(window, osmFile, density);
+    } else if (mode == "custom") {
+        runCustom(window, customFile, density);
     } else {
         std::cerr << "[Main] Unknown mode '" << mode << "'\n";
         printUsage(argv[0]);
