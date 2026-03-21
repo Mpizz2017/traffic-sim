@@ -101,6 +101,9 @@ void Renderer::drawRoad(const Road& road) {
         } else if (road.rampType == Road::RampType::OFFRAMP) {
             label    = "OFF";
             labelCol = sf::Color(220, 80, 80, 220);
+        } else if (road.rampType == Road::RampType::MERGE) {
+            label    = "MERGE";
+            labelCol = sf::Color(255, 200, 80, 220);
         } else {
             label    = "RAMP";
             labelCol = sf::Color(220, 220, 80, 180);

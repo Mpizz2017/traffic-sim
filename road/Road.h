@@ -23,7 +23,7 @@ public:
     bool isRamp  = false;
     bool oneway  = true;   // almost all ramps are oneway
 
-    enum class RampType { NONE, ONRAMP, OFFRAMP };
+    enum class RampType { NONE, ONRAMP, OFFRAMP, MERGE };
     RampType rampType = RampType::NONE;
 
     Road() = default;

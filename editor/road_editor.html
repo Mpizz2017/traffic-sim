@@ -136,6 +136,7 @@
       <button onclick="changeLanes(+1)">+</button>
     </div>
     <div class="spacer"></div>
+    <button class="action-btn" id="btn-msn" onclick="promptMergeShared()">Merge ⛓</button>
     <button class="action-btn" onclick="undoLastNode()">Undo</button>
     <button class="action-btn" onclick="finishSegment()">Finish ↵</button>
     <button class="action-btn danger" onclick="clearAll()">Clear all</button>
@@ -194,7 +195,98 @@ const state = {
   // preview pan/zoom
   panX: 0, panY: 0, zoom: 0.05,
   isPanning: false, panStart: null,
+  // ── Shared node registry ──
+  // nodes: { id -> { id, ll: [lat, lng] } }
+  // Segments store nodeIds[] alongside latLngs[] (computed from nodeIds)
+  nodes: {}, nextNodeId: 1,
 };
+
+// ── NODE HELPERS ──────────────────────────────────────────────
+// Create a new node or reuse an existing one at the same lat/lng
+function getOrCreateNode(ll) {
+  // Check if any existing node is at this exact lat/lng
+  for (const id in state.nodes) {
+    const n = state.nodes[id];
+    if (n.ll[0] === ll[0] && n.ll[1] === ll[1]) return n;
+  }
+  const id = state.nextNodeId++;
+  state.nodes[id] = { id, ll };
+  return state.nodes[id];
+}
+
+// Get node by id
+function getNode(id) { return state.nodes[id]; }
+
+// Compute latLngs from nodeIds for a segment
+function segLatLngs(seg) {
+  if (seg.nodeIds) return seg.nodeIds.map(id => state.nodes[id].ll);
+  return seg.latLngs || []; // fallback for legacy
+}
+
+// Find if two segments share a node — returns the shared node id or null
+function findSharedNode(segA, segB) {
+  if (!segA.nodeIds || !segB.nodeIds) return null;
+  const setB = new Set(segB.nodeIds);
+  for (const id of segA.nodeIds) {
+    if (setB.has(id)) return id;
+  }
+  return null;
+}
+
+// Merge two segments that share a node
+function mergeBySharedNode(segA, segB) {
+  const sharedId = findSharedNode(segA, segB);
+  if (!sharedId) {
+    updateStatus('No shared node found — segments must share a node to merge');
+    return false;
+  }
+
+  // Orient: end of A = shared, start of B = shared
+  let nodesA = [...segA.nodeIds];
+  let nodesB = [...segB.nodeIds];
+
+  if (nodesA[nodesA.length-1] !== sharedId) nodesA = nodesA.reverse();
+  if (nodesB[0] !== sharedId) nodesB = nodesB.reverse();
+
+  // Merge: A + B without duplicating shared node
+  const mergedNodeIds = [...nodesA, ...nodesB.slice(1)];
+  const merged = {
+    id: state.nextId++,
+    type: segA.type, lanes: segA.lanes,
+    nodeIds: mergedNodeIds,
+    get latLngs() { return segLatLngs(this); },
+    meta: { ...segA.meta, ...segB.meta },
+  };
+
+  // Remove both from map
+  [segA.id, segB.id].forEach(id => {
+    const li = mapLayers.findIndex(l => l.id === id);
+    if (li >= 0) {
+      const l = mapLayers[li];
+      if (l.line)    map.removeLayer(l.line);
+      if (l.markers) l.markers.forEach(m => map.removeLayer(m));
+      mapLayers.splice(li, 1);
+    }
+  });
+  state.segments = state.segments.filter(s => s.id !== segA.id && s.id !== segB.id);
+
+  // Add merged to map
+  const lls = segLatLngs(merged);
+  const closedLls = [...lls, lls[0]];
+  const line = L.polyline(closedLls, {
+    color: TYPE_COLOR[merged.type]||'#888', weight:5, opacity:1
+  }).addTo(map);
+  const markers = lls.map((ll,i) => L.circleMarker(ll, {
+    radius: i===0||i===lls.length-1?7:5, color:'#fff', weight:2,
+    fillColor: i===0?'#fff':TYPE_COLOR[merged.type]||'#888', fillOpacity:1,
+  }).addTo(map));
+  mapLayers.push({ id: merged.id, line, markers });
+  state.segments.push(merged);
+
+  updateSegList(); drawPreview();
+  updateStatus(`Merged → segment #${merged.id} (${mergedNodeIds.length} nodes, shared node #${sharedId})`);
+  return true;
+}
 
 // ── MAP ────────────────────────────────────────────────────────
 const map = L.map('map', { zoomControl: true, doubleClickZoom: false })
@@ -359,7 +451,9 @@ map.on('click', e => {
 
       if (!isOwnStart) {
         // Closing onto a DIFFERENT node — push it so the segment includes it
-        state.current.latLngs.push(nearby.latLng);
+        const closingNode = getOrCreateNode(nearby.latLng);
+        state.current.nodeIds.push(closingNode.id);
+        state.current.latLngs = segLatLngs(state.current);
         currentMapLine.setLatLngs(state.current.latLngs);
         addMapMarker(nearby.latLng, false);
         drawPreview();
@@ -377,7 +471,9 @@ map.on('click', e => {
     const edge = findNearbyEdge(e.latlng);
     if (edge) {
       const insertedLL = insertNodeIntoSegment(edge);
-      state.current.latLngs.push(insertedLL);
+      const edgeNode = getOrCreateNode(insertedLL);
+      state.current.nodeIds.push(edgeNode.id);
+      state.current.latLngs = segLatLngs(state.current);
       currentMapLine.setLatLngs(state.current.latLngs);
       addMapMarker(insertedLL, false);
       drawPreview();
@@ -397,9 +493,12 @@ map.on('click', e => {
     const edge = !nearby ? findNearbyEdge(e.latlng) : null;
     if (edge) {
       const insertedLL = insertNodeIntoSegment(edge);
+      const edgeStartNode = getOrCreateNode(insertedLL);
       state.current = {
         id: state.nextId++, type: state.type, lanes: state.lanes,
-        latLngs: [insertedLL],
+        nodeIds: [edgeStartNode.id],
+        get latLngs() { return segLatLngs(this); },
+        meta: {},
       };
       currentMapLine = L.polyline([insertedLL, insertedLL], {
         color: TYPE_COLOR[state.type], weight: 4, opacity: 0.85, dashArray: '6 4'
@@ -413,9 +512,12 @@ map.on('click', e => {
     const nearby2 = findNearbyNode(e.latlng);
     const startLL = (nearby || nearby2) ? (nearby || nearby2).latLng : ll;
 
+    const startNode = getOrCreateNode(startLL);
     state.current = {
       id: state.nextId++, type: state.type, lanes: state.lanes,
-      latLngs: [startLL], meta: {},
+      nodeIds: [startNode.id],
+      get latLngs() { return segLatLngs(this); },
+      meta: {},
     };
     currentMapLine = L.polyline([startLL, startLL], {
       color: TYPE_COLOR[state.type], weight: 4, opacity: 0.85, dashArray: '6 4'
@@ -424,7 +526,9 @@ map.on('click', e => {
     if (nearby || nearby2) updateStatus('Snapped to existing node · click to continue drawing');
     else        updateStatus('Click to add nodes · click an existing node to close · Enter to finish');
   } else {
-    state.current.latLngs.push(ll);
+    const node = getOrCreateNode(ll);
+    state.current.nodeIds.push(node.id);
+    state.current.latLngs = segLatLngs(state.current);
     currentMapLine.setLatLngs(state.current.latLngs);
     addMapMarker(ll, false);
   }
@@ -662,7 +766,20 @@ function finishSegment() {
   currentMapLine = null;
   currentMapMarkers = [];
 
-  state.segments.push({ ...state.current });
+  // Spread doesn't preserve getters — build a plain object with nodeIds
+  const seg = {
+    id: state.current.id,
+    type: state.current.type,
+    lanes: state.current.lanes,
+    nodeIds: [...state.current.nodeIds],
+    meta: { ...state.current.meta },
+  };
+  Object.defineProperty(seg, 'latLngs', {
+    get() { return segLatLngs(this); },
+    enumerable: true,
+    configurable: true,
+  });
+  state.segments.push(seg);
   state.current = null;
   updateSegList();
   drawPreview();
@@ -749,7 +866,10 @@ function updateSegList() {
         }</div>
       </div>
       <button class="seg-del" onclick="event.stopPropagation();deleteSeg(${seg.id})">×</button>`;
-    el.addEventListener('click', () => selectSeg(seg.id));
+    el.addEventListener('click', () => {
+      if (state.merging) { handleMergeClick(seg.id); return; }
+      selectSeg(seg.id);
+    });
     list.appendChild(el);
   }
 }
@@ -788,13 +908,50 @@ function exportJSON() {
 }
 
 // ── SAVE / LOAD ────────────────────────────────────────────────
+// ── MERGE BY SHARED NODE ─────────────────────────────────────
+let mergeQueue = [];
+function promptMergeShared() {
+  mergeQueue = [];
+  updateStatus('Click first segment in list to merge, then click second');
+  state.merging = true;
+  updateSegList();
+}
+
+function handleMergeClick(id) {
+  mergeQueue.push(id);
+  if (mergeQueue.length === 2) {
+    const a = state.segments.find(s => s.id === mergeQueue[0]);
+    const b = state.segments.find(s => s.id === mergeQueue[1]);
+    state.merging = false;
+    mergeQueue = [];
+    if (a && b) {
+      const ok = mergeBySharedNode(a, b);
+      if (!ok) updateSegList();
+    }
+  } else {
+    updateStatus(`Segment #${id} selected — now click the second segment to merge with`);
+    updateSegList();
+  }
+}
+
 function saveWork() {
   const data = {
     version: 1,
     refLat: state.refLat,
     refLng: state.refLng,
-    segments: state.segments,
-    nextId: state.nextId,
+    // Explicitly serialize latLngs as a plain array (getters don't survive JSON.stringify)
+    segments: state.segments.map(s => ({
+      id:       s.id,
+      type:     s.type,
+      lanes:    s.lanes,
+      nodeIds:  s.nodeIds || [],
+      meta:     s.meta || {},
+      latLngs:  Array.isArray(s.latLngs) ? s.latLngs :
+                (s.nodeIds||[]).map(id => (state.nodes||{})[id]?.ll).filter(Boolean),
+    })),
+    nodes:      state.nodes || {},
+    nextNodeId: state.nextNodeId || 1,
+    nextId:     state.nextId,
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -817,8 +974,11 @@ function loadWork() {
         if (!data.segments) throw new Error('Invalid save file');
 
         // Clear existing
-        mapPolylines.forEach(p => map.removeLayer(p)); mapPolylines = [];
-        mapMarkers.forEach(m => map.removeLayer(m));   mapMarkers   = [];
+        mapLayers.forEach(l => {
+          if (l.line)    map.removeLayer(l.line);
+          if (l.markers) l.markers.forEach(m => map.removeLayer(m));
+        });
+        mapLayers = [];
         cancelCurrent();
 
         // Restore state

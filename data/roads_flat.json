@@ -1,0 +1,179 @@
+{
+  "meta": {
+    "refLat": 41.136138552892035,
+    "refLng": -73.45034927129747
+  },
+  "segments": [
+    {
+      "id": 2,
+      "type": "highway",
+      "lanes": 2,
+      "direction": "",
+      "exit": "",
+      "points": [
+        {
+          "mx": 967.09,
+          "my": -362.04
+        },
+        {
+          "mx": 969.22,
+          "my": -355.41
+        }
+      ],
+      "connects_to": []
+    },
+    {
+      "id": 3,
+      "type": "highway",
+      "lanes": 2,
+      "direction": "",
+      "exit": "",
+      "points": [
+        {
+          "mx": 821.59,
+          "my": -306.16
+        },
+        {
+          "mx": 823.61,
+          "my": -299.31
+        }
+      ],
+      "connects_to": []
+    },
+    {
+      "id": 4,
+      "type": "highway",
+      "lanes": 2,
+      "direction": "",
+      "exit": "",
+      "points": [
+        {
+          "mx": 1051.75,
+          "my": -391.28
+        },
+        {
+          "mx": 1311.49,
+          "my": -486.06
+        }
+      ],
+      "connects_to": [
+        8
+      ]
+    },
+    {
+      "id": 5,
+      "type": "merge",
+      "lanes": 1,
+      "direction": "",
+      "exit": "",
+      "points": [
+        {
+          "mx": 925.93,
+          "my": -348.21
+        },
+        {
+          "mx": 1049.5,
+          "my": -396.22
+        }
+      ],
+      "connects_to": [
+        4,
+        6
+      ]
+    },
+    {
+      "id": 6,
+      "type": "onramp",
+      "lanes": 1,
+      "direction": "",
+      "exit": "",
+      "points": [
+        {
+          "mx": 1049.5,
+          "my": -396.22
+        },
+        {
+          "mx": 1120.79,
+          "my": -428.27
+        }
+      ],
+      "connects_to": []
+    },
+    {
+      "id": 8,
+      "type": "highway",
+      "lanes": 1,
+      "direction": "",
+      "exit": "",
+      "points": [
+        {
+          "mx": 1311.49,
+          "my": -486.06
+        },
+        {
+          "mx": 1609.45,
+          "my": -601.52
+        }
+      ],
+      "connects_to": [
+        15
+      ]
+    },
+    {
+      "id": 9,
+      "type": "highway",
+      "lanes": 1,
+      "direction": "",
+      "exit": "",
+      "points": [
+        {
+          "mx": 1659.04,
+          "my": -623.33
+        },
+        {
+          "mx": 1661.06,
+          "my": -616.81
+        }
+      ],
+      "connects_to": []
+    },
+    {
+      "id": 14,
+      "type": "merge",
+      "lanes": 1,
+      "direction": "",
+      "exit": "",
+      "points": [
+        {
+          "mx": 1441.8,
+          "my": -541.94
+        },
+        {
+          "mx": 1606.64,
+          "my": -606.58
+        }
+      ],
+      "connects_to": [
+        15
+      ]
+    },
+    {
+      "id": 15,
+      "type": "onramp",
+      "lanes": 1,
+      "direction": "",
+      "exit": "",
+      "points": [
+        {
+          "mx": 1606.64,
+          "my": -606.58
+        },
+        {
+          "mx": 1718.29,
+          "my": -656.95
+        }
+      ],
+      "connects_to": []
+    }
+  ]
+}
